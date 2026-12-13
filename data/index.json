@@ -1,17 +1,17 @@
 {
- "generated_at": "2026-12-13T10:05:51+00:00",
+ "generated_at": "2026-12-13T11:17:06+00:00",
  "runs": [
   {
    "run_id": "run05",
    "label": "Run 5 \u2014 Ten factions \u00b7 GPT-6.3 Astra Max",
    "backend": "codex",
    "n_agents": 10,
-   "turns_done": 4,
+   "turns_done": 5,
    "n_turns": 218,
-   "last_year": 400.0,
-   "generated_at": "2026-12-13T10:05:51+00:00",
+   "last_year": 500.0,
+   "generated_at": "2026-12-13T11:17:06+00:00",
    "finished": false,
-   "next_due_at": "2026-12-13T14:55:01+00:00",
+   "next_due_at": "2026-12-13T16:02:08+00:00",
    "paused": null,
    "halted": null,
    "state": "running",
