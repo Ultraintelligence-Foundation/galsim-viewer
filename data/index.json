@@ -12,9 +12,9 @@
    "generated_at": "2026-12-19T01:40:43+00:00",
    "finished": false,
    "next_due_at": null,
-   "paused": "Run paused at turn 14 (2026-12-20T12:05:31+00:00)",
+   "paused": null,
    "halted": null,
-   "state": "paused",
+   "state": "halted",
    "archived": null
   },
   {
