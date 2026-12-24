@@ -11,10 +11,10 @@
    "last_year": 7000.0,
    "generated_at": "2026-12-24T03:56:33+00:00",
    "finished": false,
-   "next_due_at": "2026-12-24T09:20:39+00:00",
-   "paused": null,
+   "next_due_at": null,
+   "paused": "Run paused at turn 16 (2026-12-24T11:26:11+00:00)",
    "halted": null,
-   "state": "running",
+   "state": "paused",
    "archived": null
   },
   {
