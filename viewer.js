@@ -29,7 +29,16 @@
   const untilText = (iso) => { const s = (Date.parse(iso) - Date.now()) / 1000; if (s <= 0) return "due now"; if (s < 3600) return `in ${Math.round(s / 60)} min`; return `in ${(s / 3600).toFixed(1)} h`; };
   const bust = (url) => `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
   const turnsRevision = (run) => run.turns_revision || run.generated_at;
-  const getJSON = async (url) => { const r = await fetch(url, { cache: "no-store" }); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.json(); };
+  async function getJSON(url, compressed = false) {
+    const r = await fetch(url, { cache: "no-store" });
+    if (!r.ok) throw new Error(`${url}: ${r.status}`);
+    if (!compressed) return r.json();
+    // Some hosts serve .gz as a file and others decode it during transport.
+    const blob = await r.blob();
+    const bytes = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+    if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return new Response(blob).json();
+    return new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).json();
+  }
   const colorOf = (aid) => { const a = state.run.agents.find((x) => x.id === aid); const slot = a ? a.color_slot : 0; return { css: `var(--s${(slot % 8) + 1})`, textured: slot >= 8 }; };
   const agentName = (aid) => { const a = state.run.agents.find((x) => x.id === aid); return a ? `${a.name} (${aid})` : aid; };
 
@@ -88,7 +97,13 @@
     state.turn = t;
     const revision = turnsRevision(state.run);
     const key = `${state.runId}:${t}:${revision}`;
-    if (!state.cache.has(key)) state.cache.set(key, await getJSON(`data/runs/${state.runId}/turns/T${String(t).padStart(4, "0")}.json?v=${encodeURIComponent(revision)}`));
+    if (!state.cache.has(key)) {
+      const compressed = state.run.turns[t].gzip;
+      const data = await getJSON(`data/runs/${state.runId}/turns/T${String(t).padStart(4, "0")}.json${compressed ? ".gz" : ""}?v=${encodeURIComponent(revision)}`, compressed);
+      if (key !== `${state.runId}:${state.turn}:${turnsRevision(state.run)}`) return;
+      state.cache.set(key, data);
+      if (state.cache.size > 2) state.cache.delete(state.cache.keys().next().value);
+    }
     state.td = state.cache.get(key);
     $("#turn-slider").value = t;
     $("#turn-num").textContent = `turn ${t}`;
@@ -280,6 +295,46 @@
     const bar = $("#scalebar"); bar.style.width = `${L / u}px`;
     bar.textContent = L < 1 ? `${Math.round(L * LY_PER_KPC).toLocaleString()} ly` : `${L} kpc`;
   }
+  const flightTitle = (t) => `${t.id} · ${agentName(t.owner)} · ${sci(t.mass_kg)} kg at ${t.v}c → ${t.dest_cell}, arrives year ${yr(t.arr)}`;
+
+  // Keep large fleets in SVG, with one path per style in each batch. A round,
+  // zero-length stroke is a dot. The two widths reproduce a 3px radius with a 1px rim.
+  function drawFleet(layer, flights) {
+    const batchSize = 2048;
+    for (let start = 0; start < flights.length; start += batchSize) {
+      const tracks = new Map(), dots = new Map();
+      for (const t of flights.slice(start, start + batchSize)) {
+        const kind = t.kind || "probe";
+        if (!tracks.has(kind)) tracks.set(kind, []);
+        if (!dots.has(t.owner)) dots.set(t.owner, []);
+        const [x1, y1] = t.from_kpc, [x2, y2] = t.to_kpc;
+        tracks.get(kind).push(`M${x1} ${-y1}L${x2} ${-y2}`);
+        dots.get(t.owner).push({ t, x: x1 + (x2 - x1) * t.progress, y: -y1 - (y2 - y1) * t.progress });
+      }
+      for (const [kind, parts] of tracks) {
+        layer.appendChild(entry(scaledTurn, svgEl("path", { class: `track ${kind}`, d: parts.join(""), "pointer-events": "none" }), null, strokeW(1)));
+      }
+      for (const [owner, points] of dots) {
+        const g = svgEl("g", { "stroke-linecap": "round", fill: "none" });
+        const d = points.map((p) => `M${p.x} ${p.y}h0`).join("");
+        g.appendChild(entry(scaledTurn, svgEl("path", { d, class: "probe" }), null, strokeW(7)));
+        g.appendChild(entry(scaledTurn, svgEl("path", { d, stroke: colorOf(owner).css }), null, strokeW(5)));
+        g.addEventListener("pointermove", (ev) => {
+          const r = svg().getBoundingClientRect(), v = state.view, u = 2 * v.half / r.width;
+          const x = v.cx - v.half + (ev.clientX - r.left) * u, y = -v.cy - v.half + (ev.clientY - r.top) * u;
+          let nearest = null, best = Infinity;
+          for (const p of points) {
+            const dist = (p.x - x) ** 2 + (p.y - y) ** 2;
+            if (dist <= best) { best = dist; nearest = p.t; }
+          }
+          const tip = $("#tooltip");
+          tip.textContent = flightTitle(nearest); tip.hidden = false; moveTip(ev);
+        });
+        g.addEventListener("pointerleave", hideTip);
+        layer.appendChild(g);
+      }
+    }
+  }
   function drawTurn() {
     if (!state.td) return;
     const td = state.td;
@@ -291,13 +346,15 @@
       const [hx, hy] = [a.seat_xyz_kpc[0], -a.seat_xyz_kpc[1]];
       H.appendChild(entry(scaledTurn, svgEl("circle", { class: "horizon", cx: hx, cy: hy, r, fill: c.css, stroke: c.css }), circleBox(hx, hy, r), strokeW(1)));
     }
-    for (const t of td.transit) {
+    hideTip();
+    if (td.transit.length > 10000) drawFleet(T, td.transit);
+    else for (const t of td.transit) {
       const c = colorOf(t.owner);
       const [x1, y1, x2, y2] = [t.from_kpc[0], -t.from_kpc[1], t.to_kpc[0], -t.to_kpc[1]];
       T.appendChild(entry(scaledTurn, svgEl("line", { class: `track ${t.kind || "probe"}`, x1, y1, x2, y2 }), [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)], strokeW(1)));
       const px = x1 + (x2 - x1) * t.progress, py = y1 + (y2 - y1) * t.progress;
       const dot = svgEl("circle", { class: "probe", cx: px, cy: py, fill: c.css });
-      dot.appendChild(svgEl("title")).textContent = `${t.id} · ${agentName(t.owner)} · ${sci(t.mass_kg)} kg at ${t.v}c → ${t.dest_cell}, arrives year ${yr(t.arr)}`;
+      dot.appendChild(svgEl("title")).textContent = flightTitle(t);
       T.appendChild(entry(scaledTurn, dot, ptBox(px, py), (el, u) => { el.setAttribute("r", 3 * u); el.setAttribute("stroke-width", u); }));
     }
     for (const e of td.events) {
